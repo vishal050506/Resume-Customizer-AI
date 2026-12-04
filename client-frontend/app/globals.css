@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --surface: #ffffff;
+  --border: #e2e8f0;
+  --accent: #4f46e5;
+  --accent-strong: #4338ca;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --success: #059669;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: light;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  accent-color: var(--accent);
+}
+
+/* Accessible visually-hidden utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Validate inputs only after interaction (:user-invalid / :user-valid) */
+.validated-control:is(:user-invalid, .user-invalid-fallback) {
+  border-color: var(--danger);
+  background-color: var(--danger-bg);
+}
+
+.validated-control:is(:user-valid, .user-valid-fallback) {
+  border-color: var(--success);
+}
+
+/* Brand-consistent checkbox fallback when accent-color is unsupported */
+@supports not (accent-color: #4f46e5) {
+  .brand-checkbox-label {
+    position: relative;
+    padding-left: 1.75rem;
+  }
+
+  .brand-checkbox {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  .brand-checkbox + span::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1.05rem;
+    height: 1.05rem;
+    border: 2px solid #94a3b8;
+    background: #ffffff;
+    border-radius: 0.25rem;
+  }
+
+  .brand-checkbox:checked + span::before {
+    background-color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .brand-checkbox:checked + span::after {
+    content: "✓";
+    position: absolute;
+    left: 0.2rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+}
+
+/* Single-row accessible tabs with shape + color selection indicator */
+.output-tablist {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.output-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.output-tab {
+  position: relative;
+  flex: none;
+  white-space: nowrap;
+  padding: 0.875rem 1.125rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #475569;
+  transition: color 0.15s ease;
+}
+
+.output-tab:hover {
+  color: #0f172a;
+}
+
+.output-tab[aria-selected="true"] {
+  color: var(--accent);
+}
+
+.output-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--accent);
+}
