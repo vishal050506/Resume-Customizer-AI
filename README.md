@@ -136,3 +136,10 @@ Open `http://localhost:3000` in your browser.
 - **Default SQLite Storage:** Locally and by default, saved user history is stored in `backend/app.db` (SQLite). On ephemeral container hosts (e.g., Render free tier), set `DATABASE_URL` to a managed PostgreSQL instance if you want history to persist across container restarts.
 - **LLM-Estimated Scores:** `Match Score` and `ATS Readiness Score` are structured LLM assessments rather than deterministic vendor-specific ATS parsers.
 - **Scanned PDFs:** Image-only PDFs are handled via Gemini multimodal fallback (`types.Part.from_bytes`), which incurs slightly higher latency than text-based PDFs.
+
+---
+
+## AI Tools & Models Used
+
+- **Runtime LLM Provider:** Google Gemini API (`gemini-3.5-flash`) via the official `google-genai` Python SDK for structured JSON resume tailoring, ATS/match analysis, cover letter generation, SSE streaming, and multimodal scanned-PDF extraction.
+- **Development Assistant:** Antigravity IDE / AI coding assistant used for project scaffolding, prompt engineering iteration, test generation, and deployment configuration.
