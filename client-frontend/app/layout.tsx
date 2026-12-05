@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Resume Customizer AI — Tailor Your Resume with Gemini",
+  title: "Resume Customizer AI — Tailor Your Resume to Any Job Description",
   description:
     "Upload your PDF or DOCX resume, paste a job description, and get an ATS-ready tailored resume, match score, diff view, and cover letter.",
 };

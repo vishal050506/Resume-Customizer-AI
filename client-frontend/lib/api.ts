@@ -1,4 +1,5 @@
 import type {
+  AuthTokenResponse,
   CoverLetterResponse,
   CustomizationSection,
   CustomizationTone,
@@ -6,6 +7,9 @@ import type {
   CustomizeResumeResponse,
   ExportFormat,
   HealthResponse,
+  HistoryDetailResponse,
+  HistorySummaryItem,
+  UserProfile,
 } from "@/types/resume";
 
 const API_BASE_URL = (
@@ -13,6 +17,29 @@ const API_BASE_URL = (
 ).replace(/\/+$/, "");
 
 const API_V1_URL = `${API_BASE_URL}/api/v1`;
+const AUTH_TOKEN_KEY = "resume_ai_access_token";
+
+export function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(AUTH_TOKEN_KEY);
+}
+
+export function setStoredAuthToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } else {
+    window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  }
+}
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = getStoredAuthToken();
+  return {
+    ...(extra ?? {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -115,6 +142,7 @@ export async function customizeResume({
 
   const response = await safeFetch(`${API_V1_URL}/resumes/customize`, {
     method: "POST",
+    headers: authHeaders(),
     body: formData,
   });
 
@@ -123,6 +151,113 @@ export async function customizeResume({
   }
 
   return (await response.json()) as CustomizeResumeResponse;
+}
+
+export interface StreamCustomizeCallbacks {
+  onStatus?: (stage: string, message: string) => void;
+  onChunk?: (delta: string, charsReceived: number) => void;
+}
+
+export async function customizeResumeStream(
+  { file, jobDescription, sections, tone }: CustomizeResumeParams,
+  callbacks: StreamCustomizeCallbacks = {}
+): Promise<CustomizeResumeResponse> {
+  const formData = new FormData();
+  formData.append("resume_file", file);
+  formData.append("job_description", jobDescription);
+  formData.append("tone", tone);
+  if (sections.length > 0) {
+    formData.append("sections", sections.join(","));
+  }
+
+  const response = await safeFetch(`${API_V1_URL}/resumes/customize/stream`, {
+    method: "POST",
+    body: formData,
+    headers: authHeaders({ Accept: "text/event-stream" }),
+  });
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new ApiClientError(
+      "Streaming is not supported by this browser.",
+      0,
+      "stream_error"
+    );
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult: CustomizeResumeResponse | null = null;
+
+  const processFrame = (rawFrame: string) => {
+    const lines = rawFrame.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines: string[] = [];
+
+    for (const line of lines) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const payloadStr = dataLines.join("\n");
+    const payload = JSON.parse(payloadStr) as Record<string, unknown>;
+
+    if (eventName === "status") {
+      callbacks.onStatus?.(
+        String(payload.stage ?? ""),
+        String(payload.message ?? "")
+      );
+    } else if (eventName === "chunk") {
+      callbacks.onChunk?.(
+        String(payload.delta ?? ""),
+        Number(payload.chars_received ?? 0)
+      );
+    } else if (eventName === "complete") {
+      finalResult = payload as unknown as CustomizeResumeResponse;
+    } else if (eventName === "error") {
+      throw new ApiClientError(
+        String(payload.message ?? "Streaming failed."),
+        Number(payload.status_code ?? 500),
+        String(payload.code ?? "stream_error")
+      );
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const frame = buffer.slice(0, boundary).trim();
+      buffer = buffer.slice(boundary + 2);
+      if (frame) processFrame(frame);
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+
+  if (buffer.trim()) {
+    processFrame(buffer.trim());
+  }
+
+  if (!finalResult) {
+    throw new ApiClientError(
+      "The stream ended before a tailored resume was returned.",
+      502,
+      "stream_incomplete"
+    );
+  }
+
+  return finalResult;
 }
 
 export async function exportResume(params: {
@@ -172,4 +307,79 @@ export async function generateCoverLetter(params: {
   }
 
   return (await response.json()) as CoverLetterResponse;
+}
+
+export async function registerUser(params: {
+  email: string;
+  fullName: string;
+  password: string;
+}): Promise<AuthTokenResponse> {
+  const response = await safeFetch(`${API_V1_URL}/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: params.email,
+      full_name: params.fullName,
+      password: params.password,
+    }),
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
+  const data = (await response.json()) as AuthTokenResponse;
+  setStoredAuthToken(data.access_token);
+  return data;
+}
+
+export async function loginUser(params: {
+  email: string;
+  password: string;
+}): Promise<AuthTokenResponse> {
+  const response = await safeFetch(`${API_V1_URL}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
+  const data = (await response.json()) as AuthTokenResponse;
+  setStoredAuthToken(data.access_token);
+  return data;
+}
+
+export async function fetchCurrentUser(): Promise<UserProfile> {
+  const response = await safeFetch(`${API_V1_URL}/auth/me`, {
+    method: "GET",
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
+  return (await response.json()) as UserProfile;
+}
+
+export async function listHistory(): Promise<HistorySummaryItem[]> {
+  const response = await safeFetch(`${API_V1_URL}/history`, {
+    method: "GET",
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
+  return (await response.json()) as HistorySummaryItem[];
+}
+
+export async function getHistoryDetail(
+  historyId: string
+): Promise<HistoryDetailResponse> {
+  const response = await safeFetch(`${API_V1_URL}/history/${historyId}`, {
+    method: "GET",
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
+  return (await response.json()) as HistoryDetailResponse;
+}
+
+export async function deleteHistoryItem(historyId: string): Promise<void> {
+  const response = await safeFetch(`${API_V1_URL}/history/${historyId}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (!response.ok) throw await parseErrorResponse(response);
 }

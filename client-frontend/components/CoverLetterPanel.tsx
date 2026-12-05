@@ -40,7 +40,7 @@ export function CoverLetterPanel({
           Generate a Tailored Cover Letter
         </h3>
         <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-600">
-          Use your parsed resume and target job description to draft a concise, role-specific cover letter with Gemini.
+          Use your parsed resume and target job description to draft a concise, role-specific cover letter with Resume AI Engine.
         </p>
         <button
           type="button"

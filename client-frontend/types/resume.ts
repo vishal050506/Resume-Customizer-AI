@@ -98,3 +98,34 @@ export interface TailoredVersion {
   result: CustomizeResumeResponse;
   coverLetter?: CoverLetterResponse;
 }
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  full_name: string;
+  created_at: string;
+}
+
+export interface AuthTokenResponse {
+  access_token: string;
+  token_type: string;
+  user: UserProfile;
+}
+
+export interface HistorySummaryItem {
+  id: string;
+  filename: string;
+  job_description_snippet: string;
+  tone: string;
+  match_score: number;
+  ats_score: number;
+  created_at: string;
+}
+
+export interface HistoryDetailResponse {
+  id: string;
+  created_at: string;
+  tone: CustomizationTone;
+  job_description: string;
+  result: CustomizeResumeResponse;
+}

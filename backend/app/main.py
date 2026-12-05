@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.deps import get_app_settings
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
+from app.core.database import init_db
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging
 from app.schemas.common import RootResponse
@@ -16,9 +17,11 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     """Manage application startup and shutdown lifecycle."""
-    settings = get_settings()
+    override_fn = app_instance.dependency_overrides.get(get_app_settings)
+    settings = override_fn() if override_fn is not None else get_settings()
+    init_db(settings)
     logger.info(
         "Starting %s v%s (%s)",
         settings.app_name,

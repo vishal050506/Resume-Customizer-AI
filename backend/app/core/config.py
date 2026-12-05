@@ -5,6 +5,11 @@ from typing import Any, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
@@ -31,6 +36,12 @@ class Settings(BaseSettings):
     max_jd_length: int = 25_000
     min_resume_text_length: int = 50
 
+    # Database & JWT Authentication
+    database_url: str = f"sqlite:///{_BACKEND_DIR / 'app.db'}"
+    jwt_secret_key: str = "dev-only-secret-change-in-production-at-least-32-chars"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: Any) -> Any:
@@ -40,7 +51,7 @@ class Settings(BaseSettings):
         return value
 
     model_config = SettingsConfigDict(
-        env_file=Path(__file__).resolve().parents[2] / ".env",
+        env_file=_BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",

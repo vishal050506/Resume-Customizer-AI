@@ -3,10 +3,13 @@ import type { ResumeAnalysis } from "@/types/resume";
 
 interface AnalysisPanelProps {
   analysis: ResumeAnalysis;
-  modelUsed: string;
+  onAddMissingKeyword?: (keyword: string) => void;
 }
 
-export function AnalysisPanel({ analysis, modelUsed }: AnalysisPanelProps) {
+export function AnalysisPanel({
+  analysis,
+  onAddMissingKeyword,
+}: AnalysisPanelProps) {
   return (
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -18,7 +21,7 @@ export function AnalysisPanel({ analysis, modelUsed }: AnalysisPanelProps) {
         <ScoreBadge
           label="ATS Readiness Score"
           score={analysis.ats_score}
-          subtitle={`Tailored keyword & structure check (${modelUsed})`}
+          subtitle="Tailored keyword & structure check (Resume AI Engine)"
         />
       </div>
 
@@ -57,18 +60,29 @@ export function AnalysisPanel({ analysis, modelUsed }: AnalysisPanelProps) {
             Suggested Missing Keywords ({analysis.missing_keywords.length})
           </h3>
           <p className="mt-1 text-xs text-amber-800">
-            Add these only if you have real experience with them.
+            Click any skill you genuinely have to add it to your tailored resume.
           </p>
           {analysis.missing_keywords.length > 0 ? (
             <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {analysis.missing_keywords.map((kw) => (
-                <span
-                  key={kw}
-                  className="rounded-md border border-amber-200 bg-white px-2.5 py-1 text-xs font-medium text-amber-900"
-                >
-                  + {kw}
-                </span>
-              ))}
+              {analysis.missing_keywords.map((kw) =>
+                onAddMissingKeyword ? (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => onAddMissingKeyword(kw)}
+                    className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-900"
+                  >
+                    + {kw}
+                  </button>
+                ) : (
+                  <span
+                    key={kw}
+                    className="rounded-md border border-amber-200 bg-white px-2.5 py-1 text-xs font-medium text-amber-900"
+                  >
+                    + {kw}
+                  </span>
+                )
+              )}
             </div>
           ) : (
             <p className="mt-2 text-xs text-amber-800">Great coverage — no major keyword gaps.</p>

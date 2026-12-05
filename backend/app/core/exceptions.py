@@ -28,6 +28,28 @@ class NotFoundError(AppError):
         )
 
 
+class AuthenticationError(AppError):
+    """Raised when credentials or JWT tokens are invalid or missing."""
+
+    def __init__(self, message: str = "Authentication required") -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="unauthorized",
+        )
+
+
+class ConflictError(AppError):
+    """Raised when a unique resource (such as email) already exists."""
+
+    def __init__(self, message: str = "Resource already exists") -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_409_CONFLICT,
+            code="conflict",
+        )
+
+
 class ValidationError(AppError):
     """Raised when input validation fails."""
 

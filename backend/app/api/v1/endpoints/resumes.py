@@ -1,9 +1,16 @@
+import json
+from collections.abc import AsyncIterator
 from typing import Annotated, cast
 
 from fastapi import APIRouter, File, Form, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
-from app.api.deps import ResumeCustomizerDep, ResumeExporterDep
+from app.api.deps import (
+    HistoryRepoDep,
+    OptionalUserDep,
+    ResumeCustomizerDep,
+    ResumeExporterDep,
+)
 from app.core.exceptions import ValidationError
 from app.schemas.resume import (
     CoverLetterRequest,
@@ -43,6 +50,8 @@ def _parse_sections(raw_sections: str | None) -> list[CustomizationSection] | No
 )
 async def customize_resume(
     service: ResumeCustomizerDep,
+    current_user: OptionalUserDep,
+    history_repo: HistoryRepoDep,
     resume_file: Annotated[
         UploadFile, File(description="Candidate resume uploaded as PDF (.pdf) or DOCX (.docx).")
     ],
@@ -56,17 +65,87 @@ async def customize_resume(
         Form(description="Writing tone for tailored content."),
     ] = "professional",
 ) -> CustomizeResumeResponse:
-    """Parse an uploaded PDF/DOCX resume and tailor it to the target JD using Gemini."""
+    """Parse an uploaded PDF/DOCX resume and tailor it to the target JD."""
     file_bytes = await resume_file.read()
     parsed_sections = _parse_sections(sections)
 
-    return await service.customize_resume(
+    result = await service.customize_resume(
         file_bytes=file_bytes,
         filename=resume_file.filename,
         content_type=resume_file.content_type,
         job_description=job_description,
         sections=parsed_sections,
         tone=tone,
+    )
+    if current_user is not None:
+        history_repo.create(
+            user_id=current_user.id,
+            filename=result.file_metadata.filename,
+            job_description=job_description,
+            tone=tone,
+            match_score=result.analysis.match_score,
+            ats_score=result.analysis.ats_score,
+            model_used=result.model_used,
+            response_json=result.model_dump_json(),
+        )
+    return result
+
+
+@router.post(
+    "/customize/stream",
+    summary="Stream resume customization progress and output over SSE",
+)
+async def customize_resume_stream(
+    service: ResumeCustomizerDep,
+    current_user: OptionalUserDep,
+    history_repo: HistoryRepoDep,
+    resume_file: Annotated[
+        UploadFile, File(description="Candidate resume uploaded as PDF (.pdf) or DOCX (.docx).")
+    ],
+    job_description: Annotated[str, Form(description="Target job description text.")],
+    sections: Annotated[
+        str | None,
+        Form(description="Optional comma-separated sections: summary,skills,experience,projects"),
+    ] = None,
+    tone: Annotated[
+        CustomizationTone,
+        Form(description="Writing tone for tailored content."),
+    ] = "professional",
+) -> StreamingResponse:
+    """Stream Server-Sent Events (status, chunk, complete, error) during resume tailoring."""
+    file_bytes = await resume_file.read()
+    parsed_sections = _parse_sections(sections)
+
+    async def event_stream() -> AsyncIterator[str]:
+        async for event_name, payload in service.customize_resume_stream(
+            file_bytes=file_bytes,
+            filename=resume_file.filename,
+            content_type=resume_file.content_type,
+            job_description=job_description,
+            sections=parsed_sections,
+            tone=tone,
+        ):
+            if event_name == "complete" and current_user is not None:
+                parsed_complete = CustomizeResumeResponse.model_validate(payload)
+                history_repo.create(
+                    user_id=current_user.id,
+                    filename=parsed_complete.file_metadata.filename,
+                    job_description=job_description,
+                    tone=tone,
+                    match_score=parsed_complete.analysis.match_score,
+                    ats_score=parsed_complete.analysis.ats_score,
+                    model_used=parsed_complete.model_used,
+                    response_json=parsed_complete.model_dump_json(),
+                )
+            yield f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

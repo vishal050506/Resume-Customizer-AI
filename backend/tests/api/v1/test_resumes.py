@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from io import BytesIO
 from typing import TypeVar
 
@@ -102,6 +103,29 @@ class FakeLLMClient:
             return response_schema.model_validate(cover.model_dump())
 
         raise AssertionError(f"Unexpected schema: {response_schema}")
+
+    async def generate_structured_stream(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        response_schema: type[TModel],
+        file_bytes: bytes | None = None,
+        file_mime_type: str | None = None,
+    ) -> AsyncIterator[tuple[str, TModel | None]]:
+        if self._should_fail:
+            raise LLMServiceError("Upstream Gemini service unavailable")
+
+        yield ('{"customized_resume":', None)
+        yield (' {"full_name": "Alex Johnson"}}', None)
+        result = await self.generate_structured(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            response_schema=response_schema,
+            file_bytes=file_bytes,
+            file_mime_type=file_mime_type,
+        )
+        yield ("", result)
 
 
 def _make_pdf(text: str) -> bytes:
@@ -270,6 +294,42 @@ def test_customize_resume_handles_upstream_llm_error(test_settings: Settings) ->
         )
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "llm_service_error"
+
+
+def test_customize_resume_stream_success(test_settings: Settings) -> None:
+    app = create_app(app_settings=test_settings)
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient()
+
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            "/api/v1/resumes/customize/stream",
+            data={"job_description": _SAMPLE_JD, "tone": "professional"},
+            files={"resume_file": ("resume.pdf", _make_pdf(_SAMPLE_RESUME), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    body = response.text
+    assert "event: status" in body
+    assert "event: chunk" in body
+    assert "event: complete" in body
+    assert "Alex Johnson" in body
+
+
+def test_customize_resume_stream_emits_error_event(test_settings: Settings) -> None:
+    app = create_app(app_settings=test_settings)
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient(valid_resume=False)
+
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            "/api/v1/resumes/customize/stream",
+            data={"job_description": _SAMPLE_JD},
+            files={"resume_file": ("notes.pdf", _make_pdf(_SAMPLE_RESUME), "application/pdf")},
+        )
+
+    assert response.status_code == 200
+    assert "event: error" in response.text
+    assert "invalid_resume_document" in response.text
 
 
 def test_export_resume_formats(client: TestClient) -> None:

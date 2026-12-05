@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { AnalysisPanel } from "@/components/AnalysisPanel";
+import { AuthModal } from "@/components/AuthModal";
 import { CoverLetterPanel } from "@/components/CoverLetterPanel";
 import { DiffCompareView } from "@/components/DiffCompareView";
+import { HistoryDrawer } from "@/components/HistoryDrawer";
 import {
   AlertCircleIcon,
   FileTextIcon,
@@ -14,15 +16,23 @@ import { TailoredResumeView } from "@/components/TailoredResumeView";
 import {
   ApiClientError,
   checkBackendHealth,
-  customizeResume,
+  customizeResumeStream,
+  deleteHistoryItem,
   exportResume,
+  fetchCurrentUser,
   generateCoverLetter,
+  getHistoryDetail,
+  getStoredAuthToken,
+  listHistory,
+  setStoredAuthToken,
 } from "@/lib/api";
 import type {
   CustomizationSection,
   CustomizationTone,
   ExportFormat,
+  HistorySummaryItem,
   TailoredVersion,
+  UserProfile,
 } from "@/types/resume";
 
 type OutputTabId = "resume" | "analysis" | "diff" | "cover-letter";
@@ -95,6 +105,8 @@ export function ResumeCustomizerWorkbench() {
   const [tone, setTone] = useState<CustomizationTone>("professional");
 
   const [isCustomizing, setIsCustomizing] = useState(false);
+  const [streamStageMessage, setStreamStageMessage] = useState("");
+  const [streamChars, setStreamChars] = useState(0);
   const [isGeneratingCover, setIsGeneratingCover] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(
     null
@@ -106,6 +118,12 @@ export function ResumeCustomizerWorkbench() {
   const [versions, setVersions] = useState<TailoredVersion[]>([]);
   const [activeVersionId, setActiveVersionId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<OutputTabId>("resume");
+
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<HistorySummaryItem[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 
   const activeVersion =
     versions.find((v) => v.id === activeVersionId) ?? versions[0] ?? null;
@@ -119,10 +137,146 @@ export function ResumeCustomizerWorkbench() {
       .catch(() => {
         if (active) setBackendStatus("offline");
       });
+
+    if (getStoredAuthToken()) {
+      fetchCurrentUser()
+        .then((user) => {
+          if (active) setCurrentUser(user);
+        })
+        .catch(() => {
+          setStoredAuthToken(null);
+        });
+    }
     return () => {
       active = false;
     };
   }, []);
+
+  const refreshHistory = async () => {
+    setIsLoadingHistory(true);
+    try {
+      const items = await listHistory();
+      setHistoryItems(items);
+    } catch {
+      // Non-fatal if token expired or offline.
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  const handleOpenHistory = () => {
+    setHistoryDrawerOpen(true);
+    void refreshHistory();
+  };
+
+  const handleSelectHistory = async (historyId: string) => {
+    try {
+      const detail = await getHistoryDetail(historyId);
+      setJobDescription(detail.job_description);
+      setJdTouched(true);
+      setJdInvalid(false);
+      const loadedVersion: TailoredVersion = {
+        id: detail.id,
+        createdAt: new Date(detail.created_at).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        tone: detail.tone,
+        sections: ["summary", "skills", "experience", "projects"],
+        result: detail.result,
+      };
+      setVersions((prev) => [
+        loadedVersion,
+        ...prev.filter((v) => v.id !== loadedVersion.id),
+      ]);
+      setActiveVersionId(loadedVersion.id);
+      setActiveTab("resume");
+      setHistoryDrawerOpen(false);
+    } catch (err) {
+      setApiError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Failed to load saved history item."
+      );
+    }
+  };
+
+  const handleDeleteHistory = async (historyId: string) => {
+    try {
+      await deleteHistoryItem(historyId);
+      setHistoryItems((prev) => prev.filter((item) => item.id !== historyId));
+    } catch (err) {
+      setApiError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Failed to delete history item."
+      );
+    }
+  };
+
+  const handleSignOut = () => {
+    setStoredAuthToken(null);
+    setCurrentUser(null);
+    setHistoryItems([]);
+    setHistoryDrawerOpen(false);
+  };
+
+  const handleAddMissingKeyword = (keyword: string) => {
+    if (!activeVersion) return;
+    const resume = activeVersion.result.customized_resume;
+    const existingCats = resume.skill_categories ?? [];
+
+    let updatedCategories = existingCats;
+    if (existingCats.length > 0) {
+      updatedCategories = existingCats.map((cat, idx) =>
+        idx === 0 &&
+        !cat.items.some((item) => item.toLowerCase() === keyword.toLowerCase())
+          ? { ...cat, items: [...cat.items, keyword] }
+          : cat
+      );
+    } else {
+      updatedCategories = [{ category: "Technical Skills", items: [keyword] }];
+    }
+
+    const updatedSkills = resume.skills.some(
+      (s) => s.toLowerCase() === keyword.toLowerCase()
+    )
+      ? resume.skills
+      : [...resume.skills, keyword];
+
+    const updatedAnalysis = {
+      ...activeVersion.result.analysis,
+      matched_keywords: activeVersion.result.analysis.matched_keywords.includes(
+        keyword
+      )
+        ? activeVersion.result.analysis.matched_keywords
+        : [...activeVersion.result.analysis.matched_keywords, keyword],
+      missing_keywords:
+        activeVersion.result.analysis.missing_keywords.filter(
+          (k) => k !== keyword
+        ),
+    };
+
+    setVersions((prev) =>
+      prev.map((v) =>
+        v.id === activeVersion.id
+          ? {
+              ...v,
+              result: {
+                ...v.result,
+                customized_resume: {
+                  ...resume,
+                  skill_categories: updatedCategories,
+                  skills: updatedSkills,
+                },
+                analysis: updatedAnalysis,
+              },
+            }
+          : v
+      )
+    );
+    setAnnouncement(`Added ${keyword} to your tailored resume skills.`);
+  };
 
   const syncJdValidity = (announceOnInvalid = false) => {
     const el = jdRef.current;
@@ -168,15 +322,27 @@ export function ResumeCustomizerWorkbench() {
     }
 
     setIsCustomizing(true);
-    setAnnouncement("Customizing your resume with Gemini. Please wait.");
+    setStreamStageMessage("Uploading and parsing your resume…");
+    setStreamChars(0);
+    setAnnouncement("Customizing your resume with Resume AI Engine. Please wait.");
 
     try {
-      const result = await customizeResume({
-        file: resumeFile,
-        jobDescription,
-        sections: selectedSections,
-        tone,
-      });
+      const result = await customizeResumeStream(
+        {
+          file: resumeFile,
+          jobDescription,
+          sections: selectedSections,
+          tone,
+        },
+        {
+          onStatus: (_stage, message) => {
+            setStreamStageMessage(message);
+          },
+          onChunk: (_delta, charsReceived) => {
+            setStreamChars(charsReceived);
+          },
+        }
+      );
 
       const version: TailoredVersion = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -324,30 +490,59 @@ export function ResumeCustomizerWorkbench() {
                 Resume Customizer AI
               </h1>
               <p className="text-xs text-slate-600">
-                Tailor your PDF or DOCX resume to any job description with Gemini
+                Tailor your PDF or DOCX resume to any job description with AI
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                backendStatus === "online"
-                  ? "bg-emerald-500"
+          <div className="flex flex-wrap items-center gap-2">
+            {currentUser ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenHistory}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                >
+                  Saved History
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
+                >
+                  {currentUser.full_name} · Sign Out
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+              >
+                Sign In / Save History
+              </button>
+            )}
+
+            <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  backendStatus === "online"
+                    ? "bg-emerald-500"
+                    : backendStatus === "offline"
+                    ? "bg-red-500"
+                    : "bg-amber-400"
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                API:{" "}
+                {backendStatus === "online"
+                  ? "Connected"
                   : backendStatus === "offline"
-                  ? "bg-red-500"
-                  : "bg-amber-400"
-              }`}
-              aria-hidden="true"
-            />
-            <span>
-              API:{" "}
-              {backendStatus === "online"
-                ? "Connected"
-                : backendStatus === "offline"
-                ? "Offline"
-                : "Checking…"}
-            </span>
+                  ? "Offline"
+                  : "Checking…"}
+              </span>
+            </div>
           </div>
         </div>
       </header>
@@ -541,7 +736,7 @@ export function ResumeCustomizerWorkbench() {
               >
                 <SparklesIcon className="h-4 w-4" />
                 {isCustomizing
-                  ? "Tailoring Resume with Gemini…"
+                  ? "Tailoring Resume…"
                   : "Customize Resume"}
               </button>
             </form>
@@ -559,10 +754,12 @@ export function ResumeCustomizerWorkbench() {
               >
                 <div className="mb-4 h-10 w-10 animate-spin rounded-full border-3 border-indigo-200 border-t-indigo-600" />
                 <h2 className="text-base font-semibold text-slate-900">
-                  Analyzing Resume & Job Description…
+                  {streamStageMessage || "Analyzing Resume & Job Description…"}
                 </h2>
                 <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-600">
-                  Extracting your resume text, aligning keywords with Gemini, and computing your ATS & match scores.
+                  {streamChars > 0
+                    ? `Streaming tailored resume (${streamChars.toLocaleString()} chars received)…`
+                    : "Extracting your resume text and starting Resume AI Engine…"}
                 </p>
               </div>
             ) : !activeVersion ? (
@@ -678,7 +875,7 @@ export function ResumeCustomizerWorkbench() {
                     <div className="p-4 sm:p-6">
                       <AnalysisPanel
                         analysis={activeVersion.result.analysis}
-                        modelUsed={activeVersion.result.model_used}
+                        onAddMissingKeyword={handleAddMissingKeyword}
                       />
                     </div>
                   </div>
@@ -719,6 +916,23 @@ export function ResumeCustomizerWorkbench() {
           </section>
         </div>
       </main>
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+        }}
+      />
+
+      <HistoryDrawer
+        open={historyDrawerOpen}
+        items={historyItems}
+        isLoading={isLoadingHistory}
+        onClose={() => setHistoryDrawerOpen(false)}
+        onSelect={handleSelectHistory}
+        onDelete={handleDeleteHistory}
+      />
     </div>
   );
 }
